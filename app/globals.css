@@ -212,3 +212,5 @@ th, td { padding: 10px; border-bottom: 1px solid var(--line); }
 .studio-code { margin-top: 18px; }
 @media (max-width: 1000px) { .studio-grid { grid-template-columns: 1fr; } .studio-output { position: static; } }
 @media (max-width: 560px) { .theme-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } .card-stage { padding: 12px; } }
+.studio-warning { margin-bottom: 10px; padding: 10px 12px; border: 1px solid #ddaf3b55; border-radius: 9px; background: #ddaf3b0d; color: #e8cf94; font-size: 12px; line-height: 1.6; }
+.studio-warning code { font-family: ui-monospace, Consolas, monospace; font-size: 11px; color: #f3dfae; }

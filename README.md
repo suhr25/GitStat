@@ -51,7 +51,7 @@ Every option lives in the image URL, so the embedded card matches the preview:
 | `avatar`, `langs`, `anim` | `0` to hide or turn off | shown |
 | `title` | tagline, up to 40 characters | none |
 
-Add `download=true` for an attachment response. The old `compact=true` flag still works and hides the chart and languages. Text is XML-escaped and invalid values fall back to defaults. The avatar is embedded as a data URI because GitHub's image proxy blocks external requests from inside SVGs. Animations respect `prefers-reduced-motion`.
+Copy the code from your deployed site, not from `localhost`: GitHub loads README images from its own servers, so a `localhost` link shows as a broken image. Set `NEXT_PUBLIC_SITE_URL` to your public address to make every copied link use it. Add `download=true` for an attachment response. The old `compact=true` flag still works and hides the chart and languages. Text is XML-escaped and invalid values fall back to defaults. The avatar is embedded as a data URI because GitHub's image proxy blocks external requests from inside SVGs. Animations respect `prefers-reduced-motion`.
 
 ## Deployment and troubleshooting
 

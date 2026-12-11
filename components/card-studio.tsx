@@ -3,6 +3,8 @@ import { useEffect, useMemo, useState } from "react";
 import type { GitHubDashboard } from "@/lib/github";
 import { CHART_OPTIONS, DEFAULT_CARD, MAX_STATS, STAT_OPTIONS, cardQuery, cardThemes, renderCard, type CardOptions, type CardTheme, type StatKey } from "@/lib/card";
 
+// GitHub fetches README images from its own servers, so links must use a public address.
+const LOCAL_HOST = /^https?:\/\/(localhost|127\.|0\.0\.0\.0|\[::1\]|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/i;
 const ACCENTS = ["#b0eb54", "#6ff2c8", "#3ee0f0", "#7c9cff", "#c084fc", "#ff7aa8", "#ffb547", "#f47067"];
 
 function Group({ title, hint, children }: { title: string; hint?: string; children: React.ReactNode }) {
@@ -22,10 +24,12 @@ export default function CardStudio({ data }: { data: GitHubDashboard }) {
   const set = <K extends keyof CardOptions>(key: K, value: CardOptions[K]) => { setO(prev => ({ ...prev, [key]: value })); setStatus(""); };
 
   const query = cardQuery(o);
-  const imageUrl = `${origin}/api/card/${data.login}${query}`;
+  const site = (process.env.NEXT_PUBLIC_SITE_URL || origin).replace(/\/$/, "");
+  const local = LOCAL_HOST.test(site);
+  const imageUrl = `${site}/api/card/${data.login}${query}`;
   const snippet = format === "markdown"
-    ? `[![${data.login}'s GitHub stats](${imageUrl})](${origin}/${data.login})`
-    : `<a href="${origin}/${data.login}"><img src="${imageUrl}" alt="${data.login}'s GitHub stats" width="720" /></a>`;
+    ? `[![${data.login}'s GitHub stats](${imageUrl})](${site}/${data.login})`
+    : `<a href="${site}/${data.login}"><img src="${imageUrl}" alt="${data.login}'s GitHub stats" width="720" /></a>`;
   const svg = useMemo(() => renderCard(data, o, { avatarHref: data.avatarUrl }), [data, o]);
 
   function toggleStat(key: StatKey) {
@@ -78,6 +82,7 @@ export default function CardStudio({ data }: { data: GitHubDashboard }) {
         <div className={`card-stage ${stage}`} dangerouslySetInnerHTML={{ __html: svg }} />
         <div className="studio-code">
           <div className="studio-code-head"><div className="segmented" role="group" aria-label="Code format"><button aria-pressed={format === "markdown"} onClick={() => setFormat("markdown")}>Markdown</button><button aria-pressed={format === "html"} onClick={() => setFormat("html")}>HTML</button></div><a href={imageUrl || "#"} target="_blank" rel="noreferrer" className="text-xs subtle hover:text-lime-300">Open image</a></div>
+          {local && <p className="studio-warning" role="note">This link uses <strong>{site.replace(/^https?:\/\//, "")}</strong>, which only works on this computer, so GitHub will show a broken image. Copy the code from your deployed site instead, or set <code>NEXT_PUBLIC_SITE_URL</code> to your public address.</p>}
           <textarea aria-label={`${format === "markdown" ? "Markdown" : "HTML"} for your README`} value={snippet} readOnly onFocus={e => e.target.select()} className="code-input" rows={3} />
         </div>
         <div className="mt-4 flex flex-wrap items-center gap-2"><button className="button-primary" onClick={copy}>Copy {format === "markdown" ? "Markdown" : "HTML"}</button><button className="button-secondary" onClick={download}>Download SVG</button><p className="text-xs text-lime-300 ml-1" role="status">{status}</p></div>
