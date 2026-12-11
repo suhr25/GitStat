@@ -26,7 +26,7 @@ The token stays on the server. Never prefix it with `NEXT_PUBLIC_`.
 
 The GitHub client handles authentication failures, HTTP errors, timeouts, rate limits, and malformed responses explicitly. A failed monthly or PR-analysis request does not discard the main profile. Missing or invalid authentication falls back to the public REST API for profile and repository information. Charts and cards label missing contribution data as unavailable instead of treating it as real zero activity. Public REST requests have lower rate limits.
 
-Profile and API requests revalidate hourly. Embedded SVGs also send shared cache headers. Downloads are snapshots. GitHub and its image proxy can cache embedded cards longer than one hour.
+Profile and API requests revalidate hourly. The card loads only the data its options show. GitHub's image proxy gives up on slow images, so a card answers within 3.5 seconds: anything still loading is left out, the response is cached for 30 seconds only, and loading finishes in the background so the next view is complete. Embedded SVGs also send shared cache headers. Downloads are snapshots. GitHub and its image proxy can cache embedded cards longer than one hour.
 
 Lines of code come from the user's own commits on the default branch of up to 30 repositories: those GitHub credits with the most commits in the last 12 months (any owner), then recently pushed repositories the user owns. Up to 500 commits per repository are read. Merge commits are counted but their diffs are skipped, so merged changes are not counted twice. Commit times are shown in UTC. Pull request sizes and merge times use the latest 500 pull requests. Year-by-year totals are fetched in groups of three years to stay within GitHub's gateway limits.
 
@@ -51,7 +51,7 @@ Every option lives in the image URL, so the embedded card matches the preview:
 | `avatar`, `langs`, `anim` | `0` to hide or turn off | shown |
 | `title` | tagline, up to 40 characters | none |
 
-Copy the code from your deployed site, not from `localhost`: GitHub loads README images from its own servers, so a `localhost` link shows as a broken image. Set `NEXT_PUBLIC_SITE_URL` to your public address to make every copied link use it. Add `download=true` for an attachment response. The old `compact=true` flag still works and hides the chart and languages. Text is XML-escaped and invalid values fall back to defaults. The avatar is embedded as a data URI because GitHub's image proxy blocks external requests from inside SVGs. Animations respect `prefers-reduced-motion`.
+Copy the code from your deployed site, not from `localhost`: GitHub loads README images from its own servers, so a `localhost` link shows as a broken image. On Vercel, copied links use the production domain automatically. Elsewhere, set `SITE_URL` to your public address. Add `download=true` for an attachment response. The old `compact=true` flag still works and hides the chart and languages. Text is XML-escaped and invalid values fall back to defaults. The avatar is embedded as a data URI because GitHub's image proxy blocks external requests from inside SVGs. Animations respect `prefers-reduced-motion`.
 
 ## Deployment and troubleshooting
 

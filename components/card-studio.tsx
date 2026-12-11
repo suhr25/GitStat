@@ -14,7 +14,7 @@ function Switch({ label, checked, onChange }: { label: string; checked: boolean;
   return <label className="switch"><input type="checkbox" checked={checked} onChange={e => onChange(e.target.checked)} /><span aria-hidden="true" />{label}</label>;
 }
 
-export default function CardStudio({ data }: { data: GitHubDashboard }) {
+export default function CardStudio({ data, siteUrl }: { data: GitHubDashboard; siteUrl?: string | null }) {
   const [o, setO] = useState<CardOptions>(DEFAULT_CARD);
   const [stage, setStage] = useState<"dark" | "light">("dark");
   const [format, setFormat] = useState<"markdown" | "html">("markdown");
@@ -24,7 +24,7 @@ export default function CardStudio({ data }: { data: GitHubDashboard }) {
   const set = <K extends keyof CardOptions>(key: K, value: CardOptions[K]) => { setO(prev => ({ ...prev, [key]: value })); setStatus(""); };
 
   const query = cardQuery(o);
-  const site = (process.env.NEXT_PUBLIC_SITE_URL || origin).replace(/\/$/, "");
+  const site = (siteUrl || origin).replace(/\/$/, "");
   const local = LOCAL_HOST.test(site);
   const imageUrl = `${site}/api/card/${data.login}${query}`;
   const snippet = format === "markdown"
@@ -82,7 +82,7 @@ export default function CardStudio({ data }: { data: GitHubDashboard }) {
         <div className={`card-stage ${stage}`} dangerouslySetInnerHTML={{ __html: svg }} />
         <div className="studio-code">
           <div className="studio-code-head"><div className="segmented" role="group" aria-label="Code format"><button aria-pressed={format === "markdown"} onClick={() => setFormat("markdown")}>Markdown</button><button aria-pressed={format === "html"} onClick={() => setFormat("html")}>HTML</button></div><a href={imageUrl || "#"} target="_blank" rel="noreferrer" className="text-xs subtle hover:text-lime-300">Open image</a></div>
-          {local && <p className="studio-warning" role="note">This link uses <strong>{site.replace(/^https?:\/\//, "")}</strong>, which only works on this computer, so GitHub will show a broken image. Copy the code from your deployed site instead, or set <code>NEXT_PUBLIC_SITE_URL</code> to your public address.</p>}
+          {local && <p className="studio-warning" role="note">This link uses <strong>{site.replace(/^https?:\/\//, "")}</strong>, which only works on this computer, so GitHub will show a broken image. Copy the code from your deployed site instead, or set <code>SITE_URL</code> to your public address.</p>}
           <textarea aria-label={`${format === "markdown" ? "Markdown" : "HTML"} for your README`} value={snippet} readOnly onFocus={e => e.target.select()} className="code-input" rows={3} />
         </div>
         <div className="mt-4 flex flex-wrap items-center gap-2"><button className="button-primary" onClick={copy}>Copy {format === "markdown" ? "Markdown" : "HTML"}</button><button className="button-secondary" onClick={download}>Download SVG</button><p className="text-xs text-lime-300 ml-1" role="status">{status}</p></div>

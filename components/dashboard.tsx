@@ -7,6 +7,7 @@ import { CodeFigures, CommitSizes, LanguageBar, PullRequestPanel, RepoLines } fr
 import Punchcard from "./punchcard";
 import OrgBreakdown, { groupByOrganization } from "./org-breakdown";
 import CardStudio from "./card-studio";
+import { siteUrl } from "@/lib/site";
 import Repositories from "./repositories";
 import DashboardActions from "./dashboard-actions";
 import SectionNav from "./section-nav";
@@ -87,7 +88,7 @@ export default function Dashboard({ data }: { data: GitHubDashboard }) {
 
       <section id="projects" className="panel mt-5"><Heading title="Repositories" aside={<span className="badge neutral">{data.repos.length} shown</span>} /><Repositories repos={data.repos} /></section>
       <section id="collaboration" className="panel mt-5"><Heading title="Contributions to other people's projects" note="Merged public pull requests in repositories outside your account. All time, up to 1,000." aside={<span className="badge">{impactAvailable ? `${number.format(data.impactTotal)} merged` : "Unavailable"}</span>} />{impactAvailable ? <><ImpactChart data={orgs} /><OrgBreakdown orgs={orgs} total={data.impactTotal} /></> : <Unavailable>Open-source impact is unavailable right now.</Unavailable>}</section>
-      <div className="mt-5"><CardStudio data={data} /></div>
+      <div className="mt-5"><CardStudio data={data} siteUrl={siteUrl()} /></div>
       <footer className="footer"><Link href="/" className="brand">gitstat<span className="text-lime-300">.</span></Link><p>Built from public GitHub data.</p><a href={data.url} target="_blank" rel="noreferrer">View on GitHub</a></footer>
     </main>
   </div>;

@@ -9,7 +9,7 @@ type GqlError = { message: string; type?: string };
 type GqlResponse<T> = { data?: T; errors?: GqlError[] };
 
 export class GitHubError extends Error {
-  constructor(public kind: "not-found" | "rate-limit" | "network" | "api", message: string, public resetAt?: string) { super(message); }
+  constructor(public kind: "not-found" | "rate-limit" | "network" | "api" | "timeout", message: string, public resetAt?: string) { super(message); }
 }
 
 // With partial: true, a response that carries both data and errors returns the data;
@@ -56,6 +56,8 @@ export type PullRequestStats = { total: number; merged: number; open: number; cl
 export type YearStats = { year: number; total: number; commits: number; prs: number; issues: number; reviews: number; restricted: number };
 export type GitHubDashboard = {
   warnings: string[]; source: "graphql" | "public";
+  // True when a time budget ran out before every section loaded.
+  incomplete?: boolean;
   login: string; name: string | null; bio: string | null; location: string | null; avatarUrl: string; url: string; followers: number; following: number; publicRepos: number; createdAt: string;
   calendar: CalendarDay[]; totalContributions: number; languages: { name: string; size: number; color: string | null }[]; repos: Repo[]; impact: PullRequest[]; impactTotal: number; monthly: { month: string; commits: number; prs: number; issues: number; reviews: number }[];
   lastYear: { commits: number; prs: number; issues: number; reviews: number; restricted: number; reposWithCommits: number } | null;
@@ -68,22 +70,36 @@ const DASHBOARD_QUERY = `query Dashboard($login: String!, $from: DateTime!, $to:
   id login name bio location avatarUrl url createdAt followers { totalCount } following { totalCount }
   pullRequests { totalCount } mergedPullRequests: pullRequests(states: MERGED) { totalCount } openPullRequests: pullRequests(states: OPEN) { totalCount }
   issues { totalCount } closedIssues: issues(states: CLOSED) { totalCount }
-  repositories(privacy: PUBLIC, ownerAffiliations: OWNER, first: 100, orderBy: {field: STARGAZERS, direction: DESC}) { totalCount nodes { name description url stargazerCount forkCount updatedAt pushedAt isFork primaryLanguage { name color } languages(first: 20, orderBy: {field: SIZE, direction: DESC}) { edges { size node { name color } } } } }
+  repositories(privacy: PUBLIC, ownerAffiliations: OWNER) { totalCount }
   contributionsCollection(from: $from, to: $to) { totalCommitContributions totalPullRequestContributions totalIssueContributions totalPullRequestReviewContributions restrictedContributionsCount totalRepositoriesWithContributedCommits contributionCalendar { totalContributions weeks { contributionDays { date contributionCount contributionLevel } } } }
  }
 }`;
+// Repositories and their language sizes are the slowest part of the profile, so they load
+// in their own query alongside it.
+const REPOS_QUERY = `query Repos($login: String!) { user(login: $login) { repositories(privacy: PUBLIC, ownerAffiliations: OWNER, first: 100, orderBy: {field: STARGAZERS, direction: DESC}) { nodes { name description url stargazerCount forkCount updatedAt pushedAt isFork primaryLanguage { name color } languages(first: 20, orderBy: {field: SIZE, direction: DESC}) { edges { size node { name color } } } } } } }`;
 type MainRepo = { name: string; description: string | null; url: string; stargazerCount: number; forkCount: number; updatedAt: string; pushedAt?: string | null; isFork: boolean; primaryLanguage: { name: string; color?: string | null } | null; languages: { edges: Array<{ size: number; node: { name: string; color?: string | null } }> } };
 type MainUser = {
   id?: string; login: string; name: string | null; bio: string | null; location: string | null; avatarUrl: string; url: string; createdAt: string; followers: { totalCount: number }; following: { totalCount: number };
   pullRequests?: { totalCount: number }; mergedPullRequests?: { totalCount: number }; openPullRequests?: { totalCount: number }; issues?: { totalCount: number }; closedIssues?: { totalCount: number };
-  repositories: { totalCount: number; nodes: MainRepo[] };
+  repositories: { totalCount: number };
   contributionsCollection: { totalCommitContributions?: number; totalPullRequestContributions?: number; totalIssueContributions?: number; totalPullRequestReviewContributions?: number; restrictedContributionsCount?: number; totalRepositoriesWithContributedCommits?: number; contributionCalendar: { totalContributions: number; weeks: Array<{ contributionDays: Array<{ date: string; contributionCount: number; contributionLevel: string | number }> }> } };
 };
 
 // Kept apart from the main query: it is slow for prolific accounts, and a timeout here
 // must not take the whole profile down.
-const TARGETS_QUERY = `query Targets($login: String!, $from: DateTime!, $to: DateTime!) { user(login: $login) { contributionsCollection(from: $from, to: $to) { commitContributionsByRepository(maxRepositories: 30) { repository { name url owner { login } } } } } }`;
-type TargetsData = { user: { contributionsCollection: { commitContributionsByRepository: Array<{ repository: { name: string; url: string; owner: { login: string } } }> } } | null };
+// It also returns the user id and recently pushed repositories, so commit history can
+// start without waiting for the main query.
+const TARGETS_QUERY = `query Targets($login: String!, $from: DateTime!, $to: DateTime!) { user(login: $login) { id login contributionsCollection(from: $from, to: $to) { commitContributionsByRepository(maxRepositories: 30) { repository { name url owner { login } } } } repositories(first: 30, privacy: PUBLIC, ownerAffiliations: OWNER, isFork: false, orderBy: {field: PUSHED_AT, direction: DESC}) { nodes { name url pushedAt } } } }`;
+type TargetsData = { user: { id: string; login: string; contributionsCollection: { commitContributionsByRepository: Array<{ repository: { name: string; url: string; owner: { login: string } } }> }; repositories: { nodes: Array<{ name: string; url: string; pushedAt: string | null }> } } | null };
+
+// Query times are rounded down to the hour. Identical queries then share Next's fetch
+// cache for the hour, so the card reuses data the dashboard already loaded.
+const HOUR_MS = 3600000;
+function timeWindow() {
+  const now = new Date(Math.floor(Date.now() / HOUR_MS) * HOUR_MS);
+  const fromDate = new Date(now); fromDate.setUTCFullYear(fromDate.getUTCFullYear() - 1);
+  return { now, fromDate, from: fromDate.toISOString(), to: now.toISOString() };
+}
 
 const IMPACT_QUERY = `query Impact($query: String!, $after: String) { search(query: $query, type: ISSUE, first: 100, after: $after) { issueCount pageInfo { hasNextPage endCursor } nodes { ... on PullRequest { title url mergedAt additions deletions repository { nameWithOwner owner { __typename login } } } } } }`;
 type ImpactNode = { title: string; url: string; mergedAt: string; additions: number; deletions: number; repository: { nameWithOwner: string; owner: { __typename: "Organization" | "User"; login: string } } | null } | null;
@@ -100,14 +116,14 @@ async function mergedPullRequests(login: string) {
   return { nodes, total };
 }
 
-function monthRange(index: number) {
-  const now = new Date(); const start = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - 11 + index, 1));
+function monthRange(index: number, now = timeWindow().now) {
+  const start = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - 11 + index, 1));
   const end = index === 11 ? now : new Date(Date.UTC(start.getUTCFullYear(), start.getUTCMonth() + 1, 1) - 1);
   return { start: start.toISOString(), end: end.toISOString(), label: start.toLocaleDateString("en-US", { month: "short", timeZone: "UTC" }) };
 }
 
-async function monthlyActivity(login: string) {
-  const ranges = Array.from({ length: 12 }, (_, i) => monthRange(i));
+async function monthlyActivity(login: string, now: Date) {
+  const ranges = Array.from({ length: 12 }, (_, i) => monthRange(i, now));
   const definitions = ranges.map((_, i) => `m${i}: contributionsCollection(from: $f${i}, to: $t${i}) { totalCommitContributions totalPullRequestContributions totalIssueContributions totalPullRequestReviewContributions }`).join("\n");
   const vars = ranges.reduce<Record<string, unknown>>((all, range, i) => ({ ...all, [`f${i}`]: range.start, [`t${i}`]: range.end }), { login });
   const variableDefs = ["$login: String!", ...ranges.flatMap((_, i) => [`$f${i}: DateTime!`, `$t${i}: DateTime!`])].join(", ");
@@ -117,8 +133,8 @@ async function monthlyActivity(login: string) {
 
 // Contribution totals for every calendar year since the account was created. GitHub's
 // gateway times out on many years in one query, so years go in parallel groups of three.
-async function yearlyActivity(login: string, createdAt: string): Promise<YearStats[]> {
-  const now = new Date(); const first = Math.max(2008, new Date(createdAt).getUTCFullYear()); const years: number[] = [];
+async function yearlyActivity(login: string, createdAt: string, now: Date): Promise<YearStats[]> {
+  const first = Math.max(2008, new Date(createdAt).getUTCFullYear()); const years: number[] = [];
   for (let y = first; y <= now.getUTCFullYear(); y++) years.push(y);
   const fields = "totalCommitContributions totalPullRequestContributions totalIssueContributions totalPullRequestReviewContributions restrictedContributionsCount contributionCalendar { totalContributions }";
   type Year = { totalCommitContributions: number; totalPullRequestContributions: number; totalIssueContributions: number; totalPullRequestReviewContributions: number; restrictedContributionsCount: number; contributionCalendar: { totalContributions: number } };
@@ -131,6 +147,12 @@ async function yearlyActivity(login: string, createdAt: string): Promise<YearSta
     return group.map(y => { const d = data.user[`y${y}`]; return { year: y, total: d.contributionCalendar.totalContributions, commits: d.totalCommitContributions, prs: d.totalPullRequestContributions, issues: d.totalIssueContributions, reviews: d.totalPullRequestReviewContributions, restricted: d.restrictedContributionsCount }; });
   }));
   return results.flat();
+}
+// Looks up the account's creation year first, so yearly totals can load alongside the main query.
+async function lifetimeActivity(login: string, now: Date) {
+  const data = await github<{ user: { createdAt: string } | null }>(`query Created($login: String!) { user(login: $login) { createdAt } }`, { login });
+  if (!data.user) throw new GitHubError("not-found", "This GitHub user does not exist.");
+  return yearlyActivity(login, data.user.createdAt, now);
 }
 
 const SIZE_EDGES = [10, 50, 200, 500, 1000];
@@ -243,44 +265,65 @@ async function commitHistory(id: string, repos: HistoryTarget[], since: Date) {
 
 // Secondary sections fail on their own: the profile still renders with a warning.
 const settle = <T,>(promise: Promise<T>, fallback: T) => promise.then(value => ({ value, failed: false }), () => ({ value: fallback, failed: true }));
+const skipped = <T,>(value: T) => Promise.resolve({ value, failed: false });
 
-const getGraphDashboard = async (rawLogin: string): Promise<GitHubDashboard> => {
-  const login = rawLogin.replace(/^@/, "");
-  const now = new Date(); const to = now.toISOString(); const fromDate = new Date(now); fromDate.setUTCFullYear(fromDate.getUTCFullYear() - 1); const from = fromDate.toISOString();
-  const pullsPromise = settle(pullRequestHistory(login), [] as NonNullable<PullNode>[]);
-  const [main, activity, impactData, credited] = await Promise.all([
-    github<{ user: MainUser | null }>(DASHBOARD_QUERY, { login, from, to }),
-    settle(monthlyActivity(login), []),
-    settle(mergedPullRequests(login), { nodes: [] as ImpactNode[], total: 0 }),
-    settle(github<TargetsData>(TARGETS_QUERY, { login, from, to }), { user: null } as TargetsData),
+// Lines of code for up to 30 repositories: the ones GitHub credits with the most commits
+// this year (any owner), then recently pushed repositories the user owns.
+async function codeVolume(login: string, w: ReturnType<typeof timeWindow>) {
+  const data = await github<TargetsData>(TARGETS_QUERY, { login, from: w.from, to: w.to });
+  const user = data.user; if (!user) throw new GitHubError("not-found", "This GitHub user does not exist.");
+  const targets = new Map<string, HistoryTarget>();
+  for (const c of user.contributionsCollection.commitContributionsByRepository) { const owner = c.repository.owner.login; targets.set(`${owner}/${c.repository.name}`.toLowerCase(), { owner, name: c.repository.name, url: c.repository.url, label: owner.toLowerCase() === user.login.toLowerCase() ? c.repository.name : `${owner}/${c.repository.name}` }); }
+  for (const r of user.repositories.nodes) { const key = `${user.login}/${r.name}`.toLowerCase(); if (r.pushedAt && Date.parse(r.pushedAt) >= w.fromDate.getTime() && !targets.has(key)) targets.set(key, { owner: user.login, name: r.name, url: r.url, label: r.name }); }
+  const active = [...targets.values()].slice(0, 30);
+  const history = await commitHistory(user.id, active, w.fromDate);
+  return summarizeCommits(history.commits, active, w.fromDate, w.now, history.partial);
+}
+
+type Sections = { repos: boolean; monthly: boolean; yearly: boolean; code: boolean; impact: boolean; pulls: boolean };
+const ALL_SECTIONS: Sections = { repos: true, monthly: true, yearly: true, code: true, impact: true, pulls: true };
+// With a budget, sections still loading when it runs out are left empty, and their requests
+// are added to `pending` so the caller can let them finish and fill the cache.
+export type Budget = { ms: number; pending: Promise<unknown>[] };
+type Settled<T> = { value: T; failed: boolean; late?: boolean };
+
+// Loads the requested sections in parallel. Sections left out are empty and add no warning.
+async function getGraphDashboard(login: string, want: Sections = ALL_SECTIONS, budget?: Budget): Promise<GitHubDashboard> {
+  const w = timeWindow();
+  const timer = budget ? new Promise<void>(resolve => setTimeout(resolve, budget.ms)) : null;
+  const section = <T,>(on: boolean, start: () => Promise<T>, fallback: T): Promise<Settled<T>> => {
+    if (!on) return skipped(fallback);
+    const work = start(); if (!timer) return settle(work, fallback);
+    budget!.pending.push(work.catch(() => undefined));
+    return Promise.race([settle(work, fallback), timer.then(() => ({ value: fallback, failed: true, late: true }))]);
+  };
+  const mainWork = github<{ user: MainUser | null }>(DASHBOARD_QUERY, { login, from: w.from, to: w.to });
+  if (budget) budget.pending.push(mainWork.catch(() => undefined));
+  const [main, repoData, activity, impactData, yearly, code, pulls] = await Promise.all([
+    timer ? Promise.race([mainWork, timer.then((): never => { throw new GitHubError("timeout", "GitHub is taking longer than usual."); })]) : mainWork,
+    section(want.repos, () => github<{ user: { repositories: { nodes: MainRepo[] } } | null }>(REPOS_QUERY, { login }).then(d => d.user?.repositories.nodes ?? []), [] as MainRepo[]),
+    section(want.monthly, () => monthlyActivity(login, w.now), [] as GitHubDashboard["monthly"]),
+    section(want.impact, () => mergedPullRequests(login), { nodes: [] as ImpactNode[], total: 0 }),
+    section(want.yearly, () => lifetimeActivity(login, w.now), [] as YearStats[]),
+    section(want.code, () => codeVolume(login, w), null as CodeStats | null),
+    section(want.pulls, () => pullRequestHistory(login), [] as NonNullable<PullNode>[]),
   ]);
   const user = main.user; if (!user) throw new GitHubError("not-found", "This GitHub user does not exist.");
   const languageMap = new Map<string, { size: number; color: string | null }>();
-  const owned = user.repositories.nodes.filter((repo) => !repo.isFork);
-  const repos = owned.map((repo) => { for (const edge of repo.languages.edges) { const entry = languageMap.get(edge.node.name) ?? { size: 0, color: edge.node.color ?? null }; entry.size += edge.size; languageMap.set(edge.node.name, entry); } return { name: repo.name, description: repo.description, url: repo.url, stars: repo.stargazerCount, forks: repo.forkCount, language: repo.primaryLanguage?.name ?? null, languageColor: repo.primaryLanguage?.color ?? null, updatedAt: repo.updatedAt }; });
-  // Code volume covers up to 30 repositories: the ones GitHub credits with the most commits
-  // this year (any owner), then recently pushed repositories the user owns.
-  const targets = new Map<string, HistoryTarget>();
-  for (const c of credited.value.user?.contributionsCollection.commitContributionsByRepository ?? []) { const owner = c.repository.owner.login; targets.set(`${owner}/${c.repository.name}`.toLowerCase(), { owner, name: c.repository.name, url: c.repository.url, label: owner.toLowerCase() === user.login.toLowerCase() ? c.repository.name : `${owner}/${c.repository.name}` }); }
-  for (const r of owned.filter(r => r.pushedAt && Date.parse(r.pushedAt) >= fromDate.getTime()).sort((a, b) => (b.pushedAt ?? "").localeCompare(a.pushedAt ?? ""))) { const key = `${user.login}/${r.name}`.toLowerCase(); if (!targets.has(key)) targets.set(key, { owner: user.login, name: r.name, url: r.url, label: r.name }); }
-  const active = [...targets.values()].slice(0, 30);
-  const [yearly, history, pulls] = await Promise.all([
-    settle(yearlyActivity(login, user.createdAt), [] as YearStats[]),
-    user.id ? settle(commitHistory(user.id, active, fromDate), { commits: [] as CommitRecord[], partial: true }) : Promise.resolve({ value: { commits: [] as CommitRecord[], partial: true }, failed: true }),
-    pullsPromise,
-  ]);
+  const repos = repoData.value.filter((repo) => !repo.isFork).map((repo) => { for (const edge of repo.languages.edges) { const entry = languageMap.get(edge.node.name) ?? { size: 0, color: edge.node.color ?? null }; entry.size += edge.size; languageMap.set(edge.node.name, entry); } return { name: repo.name, description: repo.description, url: repo.url, stars: repo.stargazerCount, forks: repo.forkCount, language: repo.primaryLanguage?.name ?? null, languageColor: repo.primaryLanguage?.color ?? null, updatedAt: repo.updatedAt }; });
   const impact = impactData.value.nodes.flatMap((pr) => pr?.repository ? [{ title: pr.title, url: pr.url, mergedAt: pr.mergedAt, additions: pr.additions, deletions: pr.deletions, repository: pr.repository.nameWithOwner, organization: pr.repository.owner.login, ownerType: pr.repository.owner.__typename }] : []);
   const levels: Record<string, number> = { NONE: 0, FIRST_QUARTILE: 1, SECOND_QUARTILE: 2, THIRD_QUARTILE: 3, FOURTH_QUARTILE: 4 };
   const cc = user.contributionsCollection;
   const prCounts = { total: user.pullRequests?.totalCount ?? 0, merged: user.mergedPullRequests?.totalCount ?? 0, open: user.openPullRequests?.totalCount ?? 0 };
-  const code = history.failed ? null : summarizeCommits(history.value.commits, active, fromDate, now, history.value.partial || user.repositories.totalCount > 100);
   return {
     source: "graphql",
+    incomplete: [repoData, activity, impactData, yearly, code, pulls].some(r => r.late),
     warnings: [
+      ...(repoData.failed ? ["Repositories could not be loaded."] : []),
       ...(activity.failed ? ["Monthly breakdown is temporarily unavailable."] : []),
       ...(impactData.failed ? ["Open-source impact is temporarily unavailable."] : []),
       ...(yearly.failed ? ["Year-by-year history is temporarily unavailable."] : []),
-      ...(history.failed ? ["Lines-of-code analysis is temporarily unavailable."] : []),
+      ...(code.failed ? ["Lines-of-code analysis is temporarily unavailable."] : []),
       ...(pulls.failed ? ["Pull request analysis is temporarily unavailable."] : []),
       ...(impactData.value.total > 1000 ? ["Impact analysis covers the latest 1,000 merged PRs."] : []),
     ],
@@ -291,10 +334,10 @@ const getGraphDashboard = async (rawLogin: string): Promise<GitHubDashboard> => 
     repos, impact, impactTotal: impactData.value.total, monthly: activity.value,
     lastYear: cc.totalCommitContributions === undefined ? null : { commits: cc.totalCommitContributions, prs: cc.totalPullRequestContributions ?? 0, issues: cc.totalIssueContributions ?? 0, reviews: cc.totalPullRequestReviewContributions ?? 0, restricted: cc.restrictedContributionsCount ?? 0, reposWithCommits: cc.totalRepositoriesWithContributedCommits ?? 0 },
     issues: user.issues ? { opened: user.issues.totalCount, closed: user.closedIssues?.totalCount ?? 0 } : null,
-    yearly: yearly.value, code,
+    yearly: yearly.value, code: code.value,
     pulls: pulls.failed || !user.pullRequests ? null : summarizePulls(pulls.value, prCounts),
   };
-};
+}
 async function publicGet<T>(path: string): Promise<T> {
   let response: Response;
   try { response = await fetch("https://api.github.com" + path, { headers: { Accept: "application/vnd.github+json" }, signal: AbortSignal.timeout(12000), next: { revalidate: HOUR } }); }
@@ -313,12 +356,20 @@ async function getPublicDashboard(login: string): Promise<GitHubDashboard> {
   const repos = result.value.filter(r => !r.fork).sort((a,b) => b.stargazers_count - a.stargazers_count).map(r => ({ name: r.name, description: r.description, url: r.html_url, stars: r.stargazers_count, forks: r.forks_count, language: r.language, languageColor: null, updatedAt: r.updated_at }));
   return { login: user.login, name: user.name, bio: user.bio, location: user.location, avatarUrl: user.avatar_url, url: user.html_url, followers: user.followers, following: user.following, publicRepos: user.public_repos, createdAt: user.created_at, repos, calendar: [], totalContributions: 0, languages: [], impact: [], impactTotal: 0, monthly: [], lastYear: null, issues: null, yearly: [], code: null, pulls: null, source: "public", warnings: ["Public profile mode: contribution history, code volume, language byte counts, and PR analysis are unavailable while the authenticated GitHub connection is unavailable.", ...(result.failed ? ["Repositories could not be loaded."] : user.public_repos > 100 ? ["Repository analysis covers the 100 most recently updated repositories."] : [])] };
 }
-export const getDashboard = cache(async (rawLogin: string): Promise<GitHubDashboard> => {
+async function load(rawLogin: string, want: Sections, budget?: Budget) {
   const login = rawLogin.trim().replace(/^@/, "");
   if (!/^[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,37}[a-zA-Z0-9])?$/.test(login)) throw new GitHubError("not-found", "Enter a valid GitHub username.");
-  try { return await getGraphDashboard(login); }
+  try { return await getGraphDashboard(login, want, budget); }
   catch (error) {
-    if (error instanceof GitHubError && (error.kind === "not-found" || error.kind === "rate-limit")) throw error;
+    if (error instanceof GitHubError && (error.kind === "not-found" || error.kind === "rate-limit" || error.kind === "timeout")) throw error;
     return getPublicDashboard(login);
   }
-});
+}
+export const getDashboard = cache((rawLogin: string): Promise<GitHubDashboard> => load(rawLogin, ALL_SECTIONS));
+
+// Card data loads only what the chosen card shows. It never needs the merged-PR search
+// or the pull request history, which are the slowest dashboard queries.
+export type CardNeeds = { repos: boolean; monthly: boolean; yearly: boolean; code: boolean };
+export function getCardData(rawLogin: string, needs: CardNeeds, budget?: Budget): Promise<GitHubDashboard> {
+  return load(rawLogin, { ...needs, impact: false, pulls: false }, budget);
+}
