@@ -2,41 +2,93 @@ import Image from "next/image";
 import Link from "next/link";
 import type { GitHubDashboard } from "@/lib/github";
 import Heatmap, { streaks } from "./heatmap";
-import { ActivityChart, ImpactChart, LanguageChart } from "./charts";
-import Reveal from "./reveal";
+import { ActivityChart, ChurnChart, ImpactChart, MomentumChart, WeekdayChart, YearChart } from "./charts";
+import { CodeFigures, CommitSizes, LanguageBar, PullRequestPanel, RepoLines } from "./insights";
+import Punchcard from "./punchcard";
 import OrgBreakdown, { groupByOrganization } from "./org-breakdown";
+import CardStudio from "./card-studio";
+import Repositories from "./repositories";
+import DashboardActions from "./dashboard-actions";
+import SectionNav from "./section-nav";
 
 const number = new Intl.NumberFormat("en-US");
-const date = new Intl.DateTimeFormat("en-US", { month: "short", year: "numeric" });
-function Metric({ label, value, detail }: { label: string; value: string | number; detail?: string }) {
-  return <div className="metric-card"><dt className="text-xs font-medium uppercase tracking-wider text-zinc-500">{label}</dt><dd className="mt-1 text-2xl font-semibold tracking-tight">{typeof value === "number" ? number.format(value) : value}</dd>{detail && <p className="mt-1 text-xs text-zinc-500">{detail}</p>}</div>;
+const compact = new Intl.NumberFormat("en-US", { notation: "compact", maximumFractionDigits: 1 });
+
+function Metric({ label, value, detail }: { label: string; value: number | string | null; detail: string }) {
+  return <div className="metric-card"><dt>{label}</dt><dd className={value === null ? "unavailable" : ""}>{value === null ? "Unavailable" : typeof value === "number" ? number.format(value) : value}</dd><p>{detail}</p></div>;
 }
+function Heading({ title, note, aside }: { title: string; note?: string; aside?: React.ReactNode }) {
+  return <div className="section-heading"><div><h2>{title}</h2>{note && <p className="section-note">{note}</p>}</div>{aside}</div>;
+}
+function Unavailable({ children }: { children: React.ReactNode }) { return <p className="empty-state">{children}</p>; }
 
 export default function Dashboard({ data }: { data: GitHubDashboard }) {
-  const runs = streaks(data.calendar);
-  const commits = data.monthly.reduce((sum, month) => sum + month.commits, 0);
-  const prs = data.monthly.reduce((sum, month) => sum + month.prs, 0);
-  const issues = data.monthly.reduce((sum, month) => sum + month.issues, 0);
-  const reviews = data.monthly.reduce((sum, month) => sum + month.reviews, 0);
-  const orgs = groupByOrganization(data.impact);
-  const totalChanged = orgs.reduce((sum, org) => sum + org.changed, 0);
-  const contributedRepos = new Set(data.impact.map((pr) => pr.repository)).size;
-  const companyOrgs = orgs.filter((org) => org.ownerType === "Organization").length;
-  const latestMerge = data.impact.reduce<string | undefined>((latest, pr) => !latest || pr.mergedAt > latest ? pr.mergedAt : latest, undefined);
-  const mergedThisYear = data.impact.filter((pr) => Date.now() - new Date(pr.mergedAt).getTime() < 365 * 864e5).length;
-  const peakDay = data.calendar.length ? data.calendar.reduce((peak, day) => day.count > peak.count ? day : peak, data.calendar[0]!) : undefined;
-  const score = (value: number, target: number) => Math.round(Math.sqrt(value / target) * 100);
-  const scorecards = [{ label: "Commits", value: commits, score: score(commits, 500), target: "500 / year" }, { label: "Merged PRs", value: data.impactTotal, score: score(data.impactTotal, 50), target: "50 / year" }, { label: "LOC changed", value: totalChanged, score: score(totalChanged, 25000), target: "25k analyzed" }, { label: "Issues opened", value: issues, score: score(issues, 100), target: "100 / year" }, { label: "Reviews", value: reviews, score: score(reviews, 100), target: "100 / year" }];
-  const overallScore = Math.round(scorecards.reduce((sum, item) => sum + item.score, 0) / scorecards.length);
-  return <main className="mx-auto max-w-7xl px-4 py-5 sm:px-6 sm:py-8">
-    <nav className="mb-7 flex items-center justify-between gap-3" aria-label="Main navigation"><Link href="/" className="font-mono text-sm font-bold tracking-tight text-indigo-600 dark:text-indigo-400">GITSTAT<span className="text-zinc-400">/01</span></Link><div className="flex items-center gap-2"><Link href="/" className="rounded-lg px-3 py-1.5 text-sm font-medium text-zinc-600 transition hover:bg-zinc-100 dark:text-zinc-300 dark:hover:bg-zinc-900">New lookup</Link><a href={`/api/card/${data.login}`} className="rounded-lg border border-zinc-200 px-3 py-1.5 text-sm font-medium text-zinc-700 transition hover:bg-zinc-100 dark:border-zinc-800 dark:text-zinc-200 dark:hover:bg-zinc-900">README card</a></div></nav>
-    <header className="rise-in mb-5 overflow-hidden rounded-2xl border border-zinc-200 bg-white shadow-sm dark:border-zinc-800 dark:bg-zinc-900"><div className="h-1.5 bg-gradient-to-r from-indigo-600 via-violet-500 to-cyan-400" /><div className="flex flex-col gap-5 p-5 sm:flex-row sm:items-center sm:p-7"><Image src={data.avatarUrl} alt={`${data.login}'s GitHub avatar`} width={104} height={104} className="h-20 w-20 rounded-2xl ring-4 ring-zinc-100 dark:ring-zinc-800 sm:h-24 sm:w-24" priority /><div className="min-w-0 flex-1"><div className="flex flex-wrap items-center gap-3"><h1 className="text-3xl font-semibold tracking-tight">{data.name ?? data.login}</h1><span className="font-mono text-sm text-zinc-500">@{data.login}</span><span title="Average of the five transparent activity scores" className="inline-flex items-center gap-1 rounded-full border border-indigo-200 bg-indigo-50 px-2.5 py-1 font-mono text-xs font-bold text-indigo-700 dark:border-indigo-900 dark:bg-indigo-950/60 dark:text-indigo-300"><span className="h-1.5 w-1.5 rounded-full bg-cyan-400" />ACTIVITY {overallScore}</span></div>{data.bio && <p className="mt-2 max-w-2xl leading-6 text-zinc-600 dark:text-zinc-300">{data.bio}</p>}<p className="mt-3 text-sm text-zinc-500">{data.location && `${data.location} · `}GitHub member since {date.format(new Date(data.createdAt))} · <a href={data.url} target="_blank" rel="noreferrer" className="font-medium text-indigo-600 hover:underline dark:text-indigo-400">View profile ↗</a></p></div><dl className="grid grid-cols-3 gap-4 border-t border-zinc-100 pt-4 text-center dark:border-zinc-800 sm:border-l sm:border-t-0 sm:pl-6 sm:pt-0"><Metric label="Followers" value={data.followers} /><Metric label="Following" value={data.following} /><Metric label="Repos" value={data.publicRepos} /></dl></div></header>
-    <Reveal delay={40}><section className="mb-5 grid gap-3 sm:grid-cols-2 xl:grid-cols-5" aria-label="Year at a glance"><Metric label="Contributions" value={data.totalContributions} detail="in the last 12 months" /><Metric label="Commits" value={commits} detail="GitHub contribution count" /><Metric label="Pull requests" value={prs} detail="in the last 12 months" /><Metric label="Merged PRs" value={data.impactTotal} detail="outside their account" /><Metric label="Peak activity" value={peakDay ? number.format(peakDay.count) : 0} detail={peakDay ? peakDay.date : "No data"} /></section></Reveal>
-    <section className="panel mb-5" aria-labelledby="scores"><div className="flex flex-wrap items-end justify-between gap-3"><div><p className="eyebrow">Personal activity index</p><h2 id="scores" className="mt-1 text-xl font-semibold">Contribution scorecard</h2></div><p className="max-w-md text-xs text-zinc-500">Scores are transparent, derived from GitHub data and annual pacing targets. They continue above 100 and are not a GitHub ranking.</p></div><div className="mt-5 grid gap-3 sm:grid-cols-2 lg:grid-cols-5">{scorecards.map((item) => <div key={item.label} className="rounded-xl border border-zinc-200 p-4 dark:border-zinc-800"><div className="flex items-baseline justify-between gap-2"><p className="text-sm font-medium">{item.label}</p><strong className="text-lg text-indigo-600 dark:text-indigo-400">{item.score}</strong></div><div className="mt-3 h-2 overflow-hidden rounded-full bg-zinc-100 dark:bg-zinc-800"><div className="h-full rounded-full bg-gradient-to-r from-indigo-600 to-cyan-400" style={{ width: `${Math.min(100, item.score)}%` }} /></div><p className="mt-3 text-sm font-semibold">{number.format(item.value)}</p><p className="text-xs text-zinc-500">Target: {item.target}</p></div>)}</div></section>
-    <div className="grid gap-5 xl:grid-cols-[1.45fr_1fr]"><section className="panel" aria-labelledby="activity"><div className="mb-5 flex items-end justify-between"><div><p className="eyebrow">12-month pulse</p><h2 id="activity" className="mt-1 text-xl font-semibold">Contribution activity</h2></div><span className="text-sm text-zinc-500">{runs.current}-day current streak</span></div><ActivityChart data={data.monthly} /></section><section className="panel" aria-labelledby="languages"><p className="eyebrow">Code footprint</p><h2 id="languages" className="mt-1 text-xl font-semibold">Languages used</h2><LanguageChart languages={data.languages} /></section></div>
-    <section className="panel mt-5" aria-labelledby="contributions"><div className="mb-5 flex flex-wrap items-end justify-between gap-4"><div><p className="eyebrow">Daily consistency</p><h2 id="contributions" className="mt-1 text-xl font-semibold">Contribution calendar</h2></div><dl className="flex gap-3"><Metric label="Current streak" value={`${runs.current} days`} /><Metric label="Best streak" value={`${runs.longest} days`} /></dl></div><Heatmap days={data.calendar} /></section>
-    <div className="mt-5 grid gap-5 xl:grid-cols-[1.45fr_1fr]"><section className="panel" aria-labelledby="impact"><div className="mb-4"><p className="eyebrow">Outside their own account</p><h2 id="impact" className="mt-1 text-xl font-semibold">Open-source impact</h2><p className="mt-1 text-sm text-zinc-500">Lines changed in merged public PRs, top organizations.</p></div><ImpactChart data={orgs} /></section><section className="panel" aria-labelledby="impact-summary"><p className="eyebrow">At a glance</p><h2 id="impact-summary" className="mt-1 text-xl font-semibold">Contribution analysis</h2><dl className="mt-4 grid grid-cols-2 gap-3"><Metric label="Merged PRs" value={data.impactTotal} detail="all time, outside their account" /><Metric label="Last 12 months" value={mergedThisYear} detail="merged PRs" /><Metric label="Organizations" value={orgs.length} detail={`${companyOrgs} orgs / ${orgs.length - companyOrgs} users`} /><Metric label="Repositories" value={contributedRepos} detail="contributed to" /><Metric label="Avg PR size" value={data.impact.length ? Math.round(totalChanged / data.impact.length) : 0} detail="lines changed" /><Metric label="Latest merge" value={latestMerge ? new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric" }).format(new Date(latestMerge)) : "None"} detail={orgs[0] ? `Top org: ${orgs[0].organization}` : undefined} /></dl></section></div>
-    <section className="panel mt-5" aria-labelledby="organizations"><p className="eyebrow">Merged contributions</p><h2 id="organizations" className="mt-1 text-xl font-semibold">Merged PRs by organization</h2><OrgBreakdown orgs={orgs} total={data.impactTotal} /></section>
-    <section className="panel mt-5" aria-labelledby="repositories"><div className="flex items-end justify-between"><div><p className="eyebrow">Most starred</p><h2 id="repositories" className="mt-1 text-xl font-semibold">Top repositories</h2></div><span className="text-sm text-zinc-500">Public non-forks</span></div>{data.repos.length ? <ul className="mt-3 grid gap-3 md:grid-cols-2 xl:grid-cols-3">{data.repos.map((repo) => <li key={repo.url} className="rounded-xl border border-zinc-200 p-4 transition hover:border-indigo-300 hover:shadow-sm dark:border-zinc-800 dark:hover:border-indigo-700"><a href={repo.url} target="_blank" rel="noreferrer" className="font-mono font-semibold text-indigo-600 hover:underline dark:text-indigo-400">{repo.name} ↗</a><p className="mt-2 line-clamp-2 min-h-10 text-sm text-zinc-600 dark:text-zinc-300">{repo.description ?? "No description provided."}</p><p className="mt-3 text-xs text-zinc-500">★ {number.format(repo.stars)} · {number.format(repo.forks)} forks{repo.language && ` · ${repo.language}`}</p></li>)}</ul> : <p className="mt-4 text-sm text-zinc-500">No public non-fork repositories found.</p>}</section>
-  </main>;
+  const runs = streaks(data.calendar); const orgs = groupByOrganization(data.impact);
+  const available = data.source === "graphql";
+  const activeDays = data.calendar.filter(d => d.count > 0).length;
+  const stars = data.repos.reduce((n, r) => n + r.stars, 0);
+  const peak = data.calendar.reduce((n, d) => Math.max(n, d.count), 0);
+  const impactAvailable = available && !data.warnings.some(w => w.startsWith("Open-source impact"));
+  const lifetime = data.yearly.reduce((n, y) => n + y.total, 0);
+  const { code, pulls, lastYear } = data;
+  const reposLoaded = !data.warnings.includes("Repositories could not be loaded.");
+
+  return <div className="app-shell">
+    <nav className="topbar"><Link href="/" className="brand"><span className="brand-mark">g<span>.</span></span>gitstat<span className="brand-slash">/</span><span className="text-xs subtle font-normal">developer insights</span></Link><div className="flex items-center gap-2"><Link href="/" className="button-quiet">New lookup</Link><a href="#card-studio" className="button-primary">Create a card</a></div></nav>
+    <main className="dashboard-main">
+      {data.warnings.length > 0 && <aside className="notice" role="status">{data.warnings.map(w => <p key={w}>{w}</p>)}</aside>}
+
+      <header className="profile-panel">
+        <div className="flex min-w-0 items-center gap-5"><Image src={data.avatarUrl} alt={`${data.login}'s avatar`} width={88} height={88} className="rounded-2xl" priority />
+          <div className="min-w-0"><h1 className="profile-name">{data.name || data.login}</h1><p className="mt-1 text-sm"><a href={data.url} target="_blank" rel="noreferrer" className="text-lime-300 hover:underline">@{data.login}</a><span className="subtle"> {data.location ? `in ${data.location}, ` : ""}on GitHub since {new Date(data.createdAt).getUTCFullYear()}</span></p>{data.bio && <p className="subtle mt-2 max-w-xl text-sm leading-6">{data.bio}</p>}</div></div>
+        <div className="profile-side"><div className="profile-numbers"><div><strong>{number.format(data.followers)}</strong><span>Followers</span></div><div><strong>{number.format(data.following)}</strong><span>Following</span></div><div><strong>{number.format(data.publicRepos)}</strong><span>Public repos</span></div></div><DashboardActions data={data} /></div>
+      </header>
+
+      <section className="panel hero-panel" aria-labelledby="code-volume">
+        <div className="section-heading"><div><h2 id="code-volume">Lines of code, week by week</h2><p className="section-note">{code ? `Your commits on the default branch of ${code.reposAnalyzed} ${code.reposAnalyzed === 1 ? "repository" : "repositories"} you pushed to in the last 12 months. Merge commits are skipped so changes are not counted twice.` : "Commit history is needed to measure lines of code."}</p></div>{code?.partial && <span className="badge neutral">Partial coverage</span>}</div>
+        {code ? <><CodeFigures code={code} /><ChurnChart weekly={code.weekly} /></> : <Unavailable>{available ? "Lines-of-code analysis is temporarily unavailable. Try again in a few minutes." : "Lines of code need an authenticated GitHub connection on the server."}</Unavailable>}
+      </section>
+
+      <dl className="stats-grid">
+        <Metric label="Contributions" value={available ? data.totalContributions : null} detail={data.yearly.length ? `${compact.format(lifetime)} since ${data.yearly[0].year}` : "Last 12 months"} />
+        <Metric label="Commits" value={lastYear?.commits ?? null} detail={lastYear && activeDays ? `${(lastYear.commits / activeDays).toFixed(1)} per active day` : "Last 12 months"} />
+        <Metric label="Merged pull requests" value={pulls?.merged ?? null} detail={pulls ? `Out of ${number.format(pulls.total)} opened, all time` : "All time"} />
+        <Metric label="Code reviews" value={lastYear?.reviews ?? null} detail="Last 12 months" />
+        <Metric label="Issues opened" value={data.issues?.opened ?? null} detail={data.issues ? `${number.format(data.issues.closed)} closed, all time` : "All time"} />
+        <Metric label="Lines changed" value={code ? compact.format(code.additions + code.deletions) : null} detail={code ? `In ${number.format(code.commits)} commits, last 12 months` : "Last 12 months"} />
+        <Metric label="Repositories committed to" value={lastYear?.reposWithCommits ?? null} detail="Last 12 months" />
+        <Metric label="Stars earned" value={reposLoaded ? stars : null} detail={`Across ${data.repos.length} public repositories`} />
+        <Metric label="Current streak" value={available ? `${runs.current} ${runs.current === 1 ? "day" : "days"}` : null} detail={available ? `Longest: ${runs.longest} days` : "Needs contribution history"} />
+        <Metric label="Active days" value={available ? activeDays : null} detail={available && data.calendar.length ? `${Math.round(activeDays / data.calendar.length * 100)}% of the last year` : "Needs contribution history"} />
+      </dl>
+
+      <SectionNav />
+
+      <div id="overview" className="grid gap-5 lg:grid-cols-[1.6fr_1fr]">
+        <section className="panel"><Heading title="Monthly activity" note="Commits, pull requests, issues, and reviews over the last 12 months." />{data.monthly.length ? <ActivityChart data={data.monthly} /> : <Unavailable>Monthly activity is unavailable right now.</Unavailable>}</section>
+        <section className="panel"><Heading title="Year by year" note={data.yearly.length ? `${number.format(lifetime)} public contributions since ${data.yearly[0].year}.` : undefined} />{data.yearly.length ? <YearChart years={data.yearly} /> : <Unavailable>Year-by-year history is unavailable right now.</Unavailable>}</section>
+      </div>
+
+      <div id="code" className="mt-5 grid gap-5 lg:grid-cols-[1.3fr_1fr]">
+        <section className="panel"><Heading title="Where the lines went" note="Repositories ranked by lines changed in the last 12 months." />{code ? <RepoLines code={code} /> : <Unavailable>Needs commit history.</Unavailable>}</section>
+        <section className="panel"><Heading title="Languages" note="Across your public, non-fork repositories." /><LanguageBar languages={data.languages} /></section>
+      </div>
+      <div className="mt-5 grid gap-5 xl:grid-cols-[1fr_1.7fr]">
+        <section className="panel"><Heading title="Commit size" note="Lines changed per commit." />{code ? <CommitSizes code={code} /> : <Unavailable>Needs commit history.</Unavailable>}</section>
+        <section className="panel"><Heading title="Pull requests" note={pulls ? `Every public pull request you opened, in any repository.${pulls.analyzed < pulls.total ? ` Sizes and merge times use the latest ${number.format(pulls.analyzed)}.` : ""}` : undefined} />{pulls ? <PullRequestPanel pulls={pulls} /> : <Unavailable>Pull request analysis is unavailable right now.</Unavailable>}</section>
+      </div>
+
+      <section id="consistency" className="panel mt-5"><Heading title="Contribution calendar" aside={<span className="subtle text-sm">{available ? `${number.format(data.totalContributions)} contributions in the last year` : "History unavailable"}</span>} />{available ? <Heatmap days={data.calendar} /> : <Unavailable>The contribution calendar needs an authenticated GitHub connection.</Unavailable>}<div className="mt-5 flex flex-wrap justify-between gap-3 text-xs subtle"><span>{available ? `Best day: ${peak} contributions. Longest streak: ${runs.longest} days.` : ""}</span><div className="flex items-center gap-1.5">Less {["#222936", "#344d27", "#56852d", "#8abb3a", "#b0eb54"].map(c => <span key={c} className="h-2.5 w-2.5 rounded-sm" style={{ background: c }} />)} More</div></div></section>
+      <section className="panel mt-5"><Heading title="When you commit" note="Analyzed commits by weekday and hour. Bigger dots mean more commits; hover to read a slot." />{code ? <Punchcard grid={code.punchcard} /> : <Unavailable>Needs commit history.</Unavailable>}</section>
+      <div className="mt-5 grid gap-5 lg:grid-cols-2">
+        <section className="panel"><Heading title="Busiest weekday" note="All contributions, by day (UTC)." />{available ? <WeekdayChart days={data.calendar} /> : <Unavailable>Needs contribution history.</Unavailable>}</section>
+        <section className="panel"><Heading title="Running total" note="Contributions added up across the year." />{available ? <MomentumChart days={data.calendar} /> : <Unavailable>Needs contribution history.</Unavailable>}</section>
+      </div>
+
+      <section id="projects" className="panel mt-5"><Heading title="Repositories" aside={<span className="badge neutral">{data.repos.length} shown</span>} /><Repositories repos={data.repos} /></section>
+      <section id="collaboration" className="panel mt-5"><Heading title="Contributions to other people's projects" note="Merged public pull requests in repositories outside your account. All time, up to 1,000." aside={<span className="badge">{impactAvailable ? `${number.format(data.impactTotal)} merged` : "Unavailable"}</span>} />{impactAvailable ? <><ImpactChart data={orgs} /><OrgBreakdown orgs={orgs} total={data.impactTotal} /></> : <Unavailable>Open-source impact is unavailable right now.</Unavailable>}</section>
+      <div className="mt-5"><CardStudio data={data} /></div>
+      <footer className="footer"><Link href="/" className="brand">gitstat<span className="text-lime-300">.</span></Link><p>Built from public GitHub data.</p><a href={data.url} target="_blank" rel="noreferrer">View on GitHub</a></footer>
+    </main>
+  </div>;
 }

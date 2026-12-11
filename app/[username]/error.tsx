@@ -1,0 +1,3 @@
+"use client";
+import Link from "next/link";
+export default function ErrorPage({ reset }: { error: Error & { digest?: string }; reset: () => void }) { return <main className="min-h-screen max-w-xl mx-auto px-5 flex items-center"><section className="panel w-full"><p className="eyebrow">A small interruption</p><h1 className="text-3xl font-semibold mt-3">Let's give that another try.</h1><p className="subtle mt-4 text-sm leading-7">The dashboard could not finish loading. Retry, or explore another profile.</p><div className="flex gap-3 mt-7"><button onClick={reset} className="button-primary">Reload dashboard</button><Link href="/" className="button-secondary">Back to search</Link></div></section></main>; }

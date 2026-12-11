@@ -1,44 +1,65 @@
 # GitStat
 
-GitStat is a server-rendered GitHub activity dashboard built with Next.js. It only displays values returned by GitHub’s APIs; unavailable public data is shown as an empty state rather than inferred.
+A GitHub analytics dashboard and profile README card studio built with Next.js 15, React, and Recharts.
 
-## Architecture
+## Features
 
-- **App Router + server components:** profile pages fetch on the server; browser code never receives `GITHUB_TOKEN`.
-- **`lib/github.ts`:** a typed, single-purpose API layer. Its dashboard request combines profile, repository, language, and contribution-calendar data; the monthly chart uses twelve exact GitHub contribution windows.
-- **Caching:** GitHub requests and pages revalidate hourly. The SVG card also sends Vercel-friendly shared-cache headers.
-- **Charts:** Recharts is isolated in client components. Each has a screen-reader text equivalent.
+- Lines of code: lines added and removed week by week (linear or compressed scale), net change, lines per repository, commit-size distribution, and the largest commit.
+- Pull requests: merged, open, and closed counts, merge rate, median time to merge, lines merged, and PR-size distribution.
+- Contribution totals for every year since the account was created, plus monthly activity, a commit-time punchcard, weekday analysis, cumulative momentum, and an aligned contribution calendar.
+- Current and longest streaks, active days, followers, and repository stars.
+- Search and sort public projects by stars, forks, or recent updates.
+- All-time external merged PR analysis with expandable organization and repository details.
+- README studio with Midnight, Ocean, and Paper themes, compact layout, live SVG preview, Markdown copying, and SVG downloads.
+- JSON dashboard export, responsive layouts, keyboard focus states, and reduced-motion support.
 
-## GitHub API caveats
+## Run locally
 
-GitHub’s contribution records represent GitHub’s definition of a contribution, which can differ from raw git history. The activity chart is therefore labelled as GitHub contribution data. The “open-source impact” search returns public, merged PRs authored outside the user account; GitHub search returns at most 1,000 results and this view reads all of them (up to 1,000), grouped by organization with an expandable per-org breakdown. Private contributions/repositories are not exposed by a public read-only token.
+1. Use Node.js 22.13 or newer.
+2. Run `npm install`.
+3. Copy `.env.example` to `.env.local` and set `GITHUB_TOKEN` to a valid GitHub personal access token with public read access.
+4. Run `npm run dev` and visit `http://localhost:3000`.
 
-## Setup
+The token stays on the server. Never prefix it with `NEXT_PUBLIC_`.
 
-1. Use Node.js 22 or newer (the code uses `Object.groupBy`).
-2. Install packages: `npm install`.
-3. Copy `.env.example` to `.env.local`.
-4. Create a [fine-grained personal access token](https://github.com/settings/personal-access-tokens/new). Set repository access to **Public Repositories**. No write permissions or repository permissions are needed for public data.
-5. Put the token in `GITHUB_TOKEN` in `.env.local`.
-6. Start the app: `npm run dev`, then open `http://localhost:3000`.
+## Data reliability
 
-## Verify features
+The GitHub client handles authentication failures, HTTP errors, timeouts, rate limits, and malformed responses explicitly. A failed monthly or PR-analysis request does not discard the main profile. Missing or invalid authentication falls back to the public REST API for profile and repository information. Charts and cards label missing contribution data as unavailable instead of treating it as real zero activity. Public REST requests have lower rate limits.
 
-- Search for `octocat`, then compare profile details, stars and repository links with GitHub.
-- Inspect the heatmap total against the public GitHub profile’s contribution graph. Its current and longest streaks are computed directly from the returned daily calendar.
-- Confirm each language chart label represents byte totals from non-fork public repositories.
-- Compare a monthly chart tooltip with GitHub contribution data; each monthly value is a separate exact GraphQL date window.
-- Try a nonsense username: `/definitely-not-a-real-github-user-zz`; it should render a friendly 404.
-- Open `/api/card/octocat` directly, or embed it in Markdown:
+Profile and API requests revalidate hourly. Embedded SVGs also send shared cache headers. Downloads are snapshots. GitHub and its image proxy can cache embedded cards longer than one hour.
 
-  `![GitStat](https://YOUR_DEPLOYMENT.vercel.app/api/card/octocat)`
+Lines of code come from the user's own commits on the default branch of up to 30 repositories: those GitHub credits with the most commits in the last 12 months (any owner), then recently pushed repositories the user owns. Up to 500 commits per repository are read. Merge commits are counted but their diffs are skipped, so merged changes are not counted twice. Commit times are shown in UTC. Pull request sizes and merge times use the latest 500 pull requests. Year-by-year totals are fetched in groups of three years to stay within GitHub's gateway limits.
 
-## Deploy to Vercel
+Repository and language analysis covers up to 100 public owner repositories, excluding forks. In authenticated mode these are selected by stars; fallback mode selects the 100 most recently updated repositories. Stars refer to the analyzed set, not every repository on GitHub. Language proportions use byte counts. External merged PR searches cover up to 1,000 PRs and show the analyzed scope. The annual contribution calendar and monthly windows cover slightly different periods: the calendar is a rolling year, while monthly charts cover the current month and preceding 11 calendar months.
 
-Import the repository in Vercel, set `GITHUB_TOKEN` under **Settings → Environment Variables** for Production (and Preview if desired), and deploy. Do not prefix the variable with `NEXT_PUBLIC_`; it is deliberately server-only. Vercel detects Next.js automatically.
+## README cards
 
-## Commands
+Open a profile and scroll to README card. Pick a theme and accent color, choose up to six stats, a chart (monthly activity, contribution calendar, lines of code, or none), and whether to show the avatar, languages, animation, and a tagline. Then copy the Markdown or HTML into your GitHub profile's `README.md`:
 
-- `npm run dev`: local development
-- `npm run build`: production build/type validation
-- `npm run start`: serve the production build
+```md
+[![GitHub stats](https://YOUR_DOMAIN/api/card/octocat?theme=aurora&stats=contributions,prs,lines&chart=calendar)](https://YOUR_DOMAIN/octocat)
+```
+
+Every option lives in the image URL, so the embedded card matches the preview:
+
+| Parameter | Values | Default |
+| --- | --- | --- |
+| `theme` | `midnight`, `aurora`, `ocean`, `sunset`, `graphite`, `paper` | `midnight` |
+| `accent` | 6-digit hex without `#`, such as `ff7aa8` | theme accent |
+| `stats` | up to 6 of `contributions`, `lifetime`, `commits`, `prs`, `mergeRate`, `lines`, `added`, `reviews`, `issues`, `stars`, `followers`, `repos`, `streak`, `longest`, `active` | `contributions,commits,prs,lines` |
+| `chart` | `activity`, `calendar`, `lines`, `none` | `activity` |
+| `avatar`, `langs`, `anim` | `0` to hide or turn off | shown |
+| `title` | tagline, up to 40 characters | none |
+
+Add `download=true` for an attachment response. The old `compact=true` flag still works and hides the chart and languages. Text is XML-escaped and invalid values fall back to defaults. The avatar is embedded as a data URI because GitHub's image proxy blocks external requests from inside SVGs. Animations respect `prefers-reduced-motion`.
+
+## Deployment and troubleshooting
+
+In Vercel, add `GITHUB_TOKEN` under Project Settings > Environment Variables for Production and Preview as needed, then redeploy. A local `.env.local` does not configure Vercel. If the previous site displayed "GitHub returned no data", the old loader was hiding the HTTP status, so that message alone did not identify the underlying cause. Check token validity, GitHub API availability, and rate limits. The updated loader distinguishes these conditions and uses public profile mode when possible.
+
+## Validation
+
+- `npm run lint`: TypeScript validation.
+- `npm test`: isolated regression tests for authentication fallback, partial API failures, rate-limit handling, username validation, monthly boundaries, and escaped SVG themes. Uses Node's built-in TypeScript transformer; no GitHub token or live API is required.
+- `npm run build`: production build and route validation.
+- `npm start`: serve the production build.
